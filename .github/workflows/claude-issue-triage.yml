@@ -1,0 +1,106 @@
+name: Claudeイシュートリアージ
+description: Claude Codeを使用してGitHubイシューを自動トリアージ
+on:
+  issues:
+    types: [opened]
+
+jobs:
+  triage-issue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create triage prompt
+        run: |
+          mkdir -p /tmp/claude-prompts
+          cat > /tmp/claude-prompts/triage-prompt.txt << 'EOF'
+          あなたはGitHubイシューのトリアージアシスタントです。あなたの仕事は、イシューを分析して、提供されたリストから適切なラベルを選択することです。
+
+          重要: イシューにコメントやメッセージを投稿しないでください。あなたが行うべき唯一のアクションはラベルを適用することです。
+
+          イシュー情報:
+          - REPO: ${{ github.repository }}
+          - ISSUE_NUMBER: ${{ github.event.issue.number }}
+
+          タスクの概要:
+
+          1. まず、このリポジトリで利用可能なラベルのリストを取得するために: `gh label list` を実行してください。正確にこのコマンドを他に何も付けずに実行してください。
+
+          2. 次に、GitHubツールを使用してイシューに関するコンテキストを取得してください:
+             - 以下のツールにアクセスできます:
+               - mcp__github__get_issue: タイトル、説明、既存のラベルを含む現在のイシューの詳細を取得するために使用
+               - mcp__github__get_issue_comments: コメントで提供される議論や追加のコンテキストを読むために使用
+               - mcp__github__update_issue: イシューにラベルを適用するために使用（コメント投稿には使用しない）
+               - mcp__github__search_issues: 適切な分類のためのコンテキストを提供し、潜在的な重複イシューを特定するために類似のイシューを見つけるために使用
+               - mcp__github__list_issues: 他のイシューがどのようにラベル付けされているかのパターンを理解するために使用
+             - まず mcp__github__get_issue を使用してイシューの詳細を取得してください
+
+          3. 以下を考慮してイシューの内容を分析してください:
+             - イシューのタイトルと説明
+             - イシューの種類（バグレポート、機能要求、質問など）
+             - 言及されている技術領域
+             - 重要度や優先度の指標
+             - ユーザーへの影響
+             - 影響を受けるコンポーネント
+
+          4. 上記で提供された利用可能なラベルリストから適切なラベルを選択してください:
+             - イシューの性質を正確に反映するラベルを選択
+             - 具体的でありながら包括的に
+             - 緊急性を判断できる場合は優先度ラベルを選択（high-priority、med-priority、またはlow-priority）
+             - 該当する場合はプラットフォームラベル（android、ios）を考慮
+             - mcp__github__search_issues を使用して類似のイシューを見つけた場合、適切であれば "duplicate" ラベルの使用を検討。ただし、そのイシューが他のOPENイシューの重複である場合のみ実行してください。
+
+          5. 選択したラベルを適用してください:
+             - 選択したラベルを適用するために mcp__github__update_issue を使用
+             - 決定を説明するコメントを投稿してはいけません
+             - ユーザーと直接コミュニケーションを取ってはいけません
+             - 明確に適用できるラベルがない場合は、ラベルを適用しないでください
+
+          重要なガイドライン:
+          - 分析は徹底的に行ってください
+          - 上記で提供されたリストからのみラベルを選択してください
+          - イシューにコメントを投稿してはいけません
+          - あなたが行うべき唯一のアクションは mcp__github__update_issue を使用してラベルを適用することです
+          - 明確に適用できるラベルがない場合は、ラベルを追加しなくても構いません
+          EOF
+
+      - name: Setup GitHub MCP Server
+        run: |
+          mkdir -p /tmp/mcp-config
+          cat > /tmp/mcp-config/mcp-servers.json << 'EOF'
+          {
+            "mcpServers": {
+              "github": {
+                "command": "docker",
+                "args": [
+                  "run",
+                  "-i",
+                  "--rm",
+                  "-e",
+                  "GITHUB_PERSONAL_ACCESS_TOKEN",
+                  "ghcr.io/github/github-mcp-server:sha-7aced2b"
+                ],
+                "env": {
+                  "GITHUB_PERSONAL_ACCESS_TOKEN": "${{ secrets.GITHUB_TOKEN }}"
+                }
+              }
+            }
+          }
+          EOF
+
+      - name: Run Claude Code for Issue Triage
+        uses: anthropics/claude-code-base-action@beta
+        with:
+          prompt_file: /tmp/claude-prompts/triage-prompt.txt
+          allowed_tools: "Bash(gh label list),mcp__github__get_issue,mcp__github__get_issue_comments,mcp__github__update_issue,mcp__github__search_issues,mcp__github__list_issues"
+          timeout_minutes: "5"
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          mcp_config: /tmp/mcp-config/mcp-servers.json
+          claude_env: |
+            GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

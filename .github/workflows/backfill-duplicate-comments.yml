@@ -1,0 +1,44 @@
+name: 重複コメントのバックフィル
+description: 重複コメントを持たない古いイシューに対して重複検出をトリガー
+
+on:
+  workflow_dispatch:
+    inputs:
+      days_back:
+        description: '古いイシューを検索する日数'
+        required: false
+        default: '90'
+        type: string
+      dry_run:
+        description: 'ドライランモード（実際の処理をしない場合はtrue）'
+        required: false
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+
+jobs:
+  backfill-duplicate-comments:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: read
+      actions: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      
+      - name: Backfill duplicate comments
+        run: bun run scripts/backfill-duplicate-comments.ts
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DAYS_BACK: ${{ inputs.days_back }}
+          DRY_RUN: ${{ inputs.dry_run }}
